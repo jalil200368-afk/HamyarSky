@@ -452,6 +452,7 @@ const permissionState = () =>
   );
 const login = new Login({ app });
 const updates = new Updates({
+  disabled: true, // Never install upstream releases over this fork.
   tr,
   app,
   shell,
