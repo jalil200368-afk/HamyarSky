@@ -45,11 +45,13 @@ class ModelServer extends PackagedServer {
     return this.models;
   }
   args(port, prefix) {
+    const threads = String(Math.min(4, Math.max(1, os.availableParallelism() - 2)));
     return [
       ["--host", "127.0.0.1", "--port", String(port)],
       ["--api-prefix", prefix],
       ["--model", model.files[0].name, "--mmproj", model.files[1].name],
       ["--ctx-size", "8192", "--parallel", "1"],
+      ["--threads", threads, "--threads-batch", threads],
       ["--offline", "--no-webui", "--jinja"],
     ].flat();
   }
