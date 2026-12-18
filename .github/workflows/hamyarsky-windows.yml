@@ -33,8 +33,12 @@ jobs:
         run: npm run audit:deps
       - name: Run offline tests
         run: node --test
+      - name: Check Windows NSIS compatibility
+        run: node --require ./scripts/windows-nsis-fix.js -e "console.log('Compiler resolver ready')"
+      - name: Compile local servers
+        run: npm run servers
       - name: Build Windows installer
-        run: npm run dist -- --win nsis --x64 --publish never
+        run: node --require ./scripts/windows-nsis-fix.js node_modules/electron-builder/cli.js --win nsis --x64 --publish never
       - name: Verify packaged local servers
         run: |
           npm run test:whisper -- dist/win-unpacked/resources/whisper
