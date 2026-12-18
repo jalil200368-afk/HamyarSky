@@ -236,6 +236,9 @@ test("the model server is private to Opensky and never goes online", () => {
   assert.equal(after("--host"), "127.0.0.1");
   assert.equal(after("--api-prefix"), "/secret");
   assert.ok(args.includes("--offline"));
+  assert.equal(after("--parallel"), "1");
+  assert.ok(Number(after("--threads")) >= 1 && Number(after("--threads")) <= 4);
+  assert.equal(after("--threads-batch"), after("--threads"));
 });
 
 test("every problem names a way forward", () => {
