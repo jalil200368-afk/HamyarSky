@@ -460,3 +460,21 @@ test("an updater error while the restart prompt is open invalidates its confirma
   assert.ok(!events.includes("stop"));
   assert.ok(!events.includes("install"));
 });
+
+test("HamyarSky blocks upstream automatic and manual updates", async () => {
+  let notices = 0;
+  const updates = new Updates({
+    app: { getVersion: () => "0.9.2", isPackaged: true },
+    disabled: true,
+    request: assert.fail,
+    engine: assert.fail,
+    ask: async () => { notices++; },
+  });
+  updates.schedule(true);
+  assert.equal(updates.enabled, false);
+  assert.equal(updates.shouldTell(undefined), false);
+  await updates.check(false);
+  await updates.check(true);
+  assert.equal(notices, 1);
+  updates.close();
+});
