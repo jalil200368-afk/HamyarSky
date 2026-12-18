@@ -182,6 +182,42 @@ test("duplicate, overlapping, missing and stale targets stop the replay", async 
   assert.equal(actions.length, 0);
 });
 
+
+test("wait retries a stale control from the same window and clicks once", async (t) => {
+  const { run, actions, guard } = setup(t);
+  const snapshots = [[button(50)], [button(80)], [button(100)]];
+  guard.map = async () => snapshots.shift();
+  let checks = 0;
+  guard.access.run = async () => ++checks > 1;
+  await run('save workflow choose ["wait for Reports","click Reports"]');
+  assert.equal(await run("run workflow choose"), "Workflow complete");
+  assert.deepEqual(actions, [{ action: "click", x: 100, y: 40 }]);
+  assert.equal(checks, 3);
+});
+
+test("click retries verification but never sends an input to a different window", async (t) => {
+  const { run, actions, guard } = setup(t);
+  const other = button(100);
+  other.target.window = "another-window";
+  const snapshots = [[button(50)], [other]];
+  guard.map = async () => snapshots.shift();
+  guard.access.run = async () => false;
+  await run('save workflow choose ["click Reports"]');
+  await assert.rejects(run("run workflow choose"), /window changed/);
+  assert.deepEqual(actions, []);
+});
+
+test("click re-observes a stale target and sends one fresh click", async (t) => {
+  const { run, actions, guard } = setup(t);
+  const snapshots = [[button(50)], [button(80)]];
+  guard.map = async () => snapshots.shift();
+  let checks = 0;
+  guard.access.run = async () => ++checks > 1;
+  await run('save workflow choose ["click Reports"]');
+  assert.equal(await run("run workflow choose"), "Workflow complete");
+  assert.deepEqual(actions, [{ action: "click", x: 80, y: 40 }]);
+});
+
 test("a stopped workflow cannot resume when its pending observation resolves", async (t) => {
   const { run, guard, controller, actions } = setup(t);
   await run('save workflow inspect ["click Reports","new tab"]');
