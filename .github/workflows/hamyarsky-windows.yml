@@ -34,9 +34,19 @@ jobs:
       - name: Run offline tests
         run: node --test
       - name: Check Windows NSIS compatibility
-        run: node --require ./scripts/windows-nsis-fix.js -e "console.log('Compiler resolver ready')"
+        run: node scripts/windows-nsis-fix.js
       - name: Compile local servers
         run: npm run servers
+      - name: Preserve compiled local servers for recovery
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        continue-on-error: true
+        with:
+          name: HamyarSky-intermediate-servers
+          path: |
+            vendor/whisper/win-x64
+            vendor/llama/win-x64
+          if-no-files-found: error
+          retention-days: 1
       - name: Build Windows installer
         run: node --require ./scripts/windows-nsis-fix.js node_modules/electron-builder/cli.js --win nsis --x64 --publish never
       - name: Verify packaged local servers
