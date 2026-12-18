@@ -144,42 +144,55 @@ async function replay(steps, { guard, run }) {
         sameWindow(items);
         const item = findLabel(items, { label: step.text });
         if (item) {
-          if ((await guard.access.run("matches", item.target)) !== true)
-            throw Error("The workflow target changed.");
-          signal.throwIfAborted();
           expectedWindow ??= item.target.window;
-          return;
+          const matches = await guard.access.run("matches", item.target);
+          signal.throwIfAborted();
+          await check();
+          if (matches === true) return;
+          // A navigation can replace the accessible element between lookup
+          // and verification. Re-read only, never repeat an input.
+          if (!waiting || performance.now() >= until)
+            throw Error("The workflow target changed.");
         }
-        if (!waiting || performance.now() >= until)
+        if (!item && (!waiting || performance.now() >= until))
           throw Error("Expected one matching control in the active window.");
         await pause(150, signal, check);
       }
     }
     if (step.action === "label") return step;
-    const frame = await guard.read();
-    signal.throwIfAborted();
-    if (!frame) throw Error("No current screen. Paused.");
-    guard.saw?.(frame);
-    await guard.observe(frame);
-    signal.throwIfAborted();
-    if (named || expectedWindow) {
+    // Only re-observe an unverified target; the executor sends the actual
+    // click at most once and still owns the input lock and approval checks.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const frame = await guard.read();
+      signal.throwIfAborted();
+      if (!frame) throw Error("No current screen. Paused.");
+      guard.saw?.(frame);
+      await guard.observe(frame);
+      signal.throwIfAborted();
+      if (!named && !expectedWindow) return step;
       const items = await guard.observation.map;
       signal.throwIfAborted();
       sameWindow(items);
       if (expectedWindow && !items.length)
         throw Error("The active window changed.");
-      expectedWindow = undefined;
-      if (named) {
-        const item = findLabel(items, { label: step.text });
-        if (!item || hit(items, item.x, item.y) !== item)
-          throw Error("Expected one matching control in the active window.");
-        if ((await guard.access.run("matches", item.target)) !== true)
-          throw Error("The workflow target changed.");
-        signal.throwIfAborted();
+      if (!named) {
+        expectedWindow = undefined;
+        return step;
+      }
+      const item = findLabel(items, { label: step.text });
+      if (!item || hit(items, item.x, item.y) !== item)
+        throw Error("Expected one matching control in the active window.");
+      expectedWindow ??= item.target.window;
+      const matches = await guard.access.run("matches", item.target);
+      signal.throwIfAborted();
+      await check();
+      if (matches === true) {
+        expectedWindow = undefined;
         return { action: "click", x: item.x, y: item.y };
       }
+      if (attempt < 2) await pause(250, signal, check);
     }
-    return step;
+    throw Error("The workflow target changed.");
   });
   signal.throwIfAborted();
   return guard.unverified
