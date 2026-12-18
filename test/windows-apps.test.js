@@ -85,6 +85,8 @@ test("Edge, Office and VS Code use fixed executable paths with no arguments", as
     ],
     ["excel", "C:\\Program Files (x86)\\Microsoft Office\\Office16\\EXCEL.EXE"],
     ["vscode", "D:\\Profile\\Programs\\Microsoft VS Code\\Code.exe"],
+    ["chrome", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"],
+    ["chrome", "D:\\Profile\\Google\\Chrome\\Application\\chrome.exe"],
   ])
     await openWindowsApp(name, {
       env,
