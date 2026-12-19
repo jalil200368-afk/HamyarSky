@@ -2041,10 +2041,11 @@ ipcMain.on("warm", () => {
     // Reported when they send the request.
   }
 });
-function runWorkflow(input, voice, failed) {
+function runWorkflow(input, voice, failed, plan) {
   shortcuts.reset();
   numbers.clear();
   return workflow(input, {
+    plan,
     directory: app.getPath("userData"),
     voice,
     guard,
@@ -2169,7 +2170,11 @@ async function run(input) {
       ? shortcuts.match(input, config.language)
       : { action: "numbers", command };
   const target = !step && pointTarget(input, config.language);
-  const saved = isWorkflow(input);
+  let plan;
+  try {
+    if (!step && !isWorkflow(input) && process.platform === "win32") plan = require("./kasra-plan").plan(input);
+  } catch (error) { return finish(error.message, "reply"); }
+  const saved = !!plan || isWorkflow(input);
   // File operations stay local on GNOME. Replay still requests sharing.
   const localWorkflow = driver.gnome && saved && managesWorkflows(input);
   if (!saved && !step && !configured() && !target) {
@@ -2210,7 +2215,7 @@ async function run(input) {
       if (token !== epoch) return;
       const { signal } = guard;
       let kind = "done";
-      const result = await runWorkflow(input, false, () => (kind = "reply"));
+      const result = await runWorkflow(input, false, () => (kind = "reply"), plan);
       if (token !== epoch || signal.aborted) return;
       // Taking over pauses a workflow like any other request.
       if (result.startsWith("Paused · ")) stop(result);
