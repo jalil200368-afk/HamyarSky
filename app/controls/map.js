@@ -3,6 +3,7 @@
 const roles = new Set([
   "button",
   "link",
+  "field",
   "tab",
   "radio",
   "checkbox",
@@ -52,7 +53,7 @@ function controlMap(snapshot, bounds) {
     !Array.isArray(snapshot.controls)
   )
     return items;
-  for (const control of snapshot.controls.slice(0, 128)) {
+  for (const control of snapshot.controls.slice(0, 224)) {
     if (
       !roles.has(control?.role) ||
       typeof control.id !== "string" ||
@@ -94,6 +95,7 @@ function controlMap(snapshot, bounds) {
 function hints(items) {
   if (!items.length) return "";
   const rows = items
+    .filter(({role}) => role !== "field")
     .slice(0, 48)
     .map(({ role, name, x, y }) => [role, name, x, y]);
   return (
@@ -130,10 +132,11 @@ function pointTarget(text, language = "auto", limit = 96) {
   return { label: button + match[2], button };
 }
 function findLabel(items, { label, button }) {
-  const query = label.toLowerCase().trim();
+  const normalize = s => s.normalize("NFC").replace(/ي/g,"ی").replace(/ك/g,"ک").replace(/\s+/gu," ").toLowerCase().trim();
+  const query = normalize(label);
   const shortName = button?.toLowerCase();
   const matches = items.filter(({ name, role }) => {
-    const fullName = name.toLowerCase();
+    const fullName = normalize(name);
     if (shortName)
       return (
         role === "button" && (fullName === shortName || fullName === query)
