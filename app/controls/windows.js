@@ -30,7 +30,7 @@ using System.Windows;
 using System.Windows.Automation;
 
 public sealed class ControlInfo {
-  public string id, role, name;
+  public string id, role, name, scope;
   public double x, y, width, height;
 
   public bool Same(ControlInfo other) {
@@ -69,6 +69,7 @@ public sealed class ActiveWindow {
   public List<ControlInfo> controls = new List<ControlInfo>();
   readonly IntPtr handle;
   readonly int owner, self;
+  readonly bool chrome;
   readonly AutomationElement root;
   readonly CacheRequest cache = new CacheRequest();
   readonly TreeWalker walker = TreeWalker.ControlViewWalker;
@@ -97,7 +98,10 @@ public sealed class ActiveWindow {
     if (root.Current.ProcessId == self || root.Current.IsPassword || root.Current.IsOffscreen)
       throw new InvalidOperationException();
     using (var app = Process.GetProcessById(owner))
+    {
+      chrome = String.Equals(app.ProcessName, "chrome", StringComparison.OrdinalIgnoreCase);
       window = Identity(root, owner + ":" + app.StartTime.Ticks + ":" + handle);
+    }
     cache.Add(AutomationElement.ControlTypeProperty);
     cache.Add(AutomationElement.ProcessIdProperty);
     cache.Add(AutomationElement.IsPasswordProperty);
@@ -228,14 +232,14 @@ public sealed class ActiveWindow {
     catch (Exception) { preferred = null; }
     if (preferred != null && Active()) {
       documentPass = true;
-      try { Visit(preferred, 0); }
+      try { Visit(preferred, 0, true); }
       catch (ElementNotAvailableException) { }
       finally { documentPass = false; }
     }
-    if (Active()) Visit(root, 0);
+    if (Active()) Visit(root, 0, false);
   }
 
-  void Visit(AutomationElement parent, int depth) {
+  void Visit(AutomationElement parent, int depth, bool page) {
     if (depth >= 32 || Done() || PageBudgetUsed()) return;
     var node = walker.GetFirstChild(parent, cache);
     while (node != null && !Done()) {
@@ -243,8 +247,12 @@ public sealed class ActiveWindow {
       if (PageBudgetUsed()) return;
       if (Allowed(node) && (documentPass || preferred == null || !Automation.Compare(node, preferred))) {
         var row = Read(node);
-        if (row != null) controls.Add(row);
-        if (row == null || row.role != "field") Visit(node, depth + 1);
+        bool inside = page || node.Cached.ControlType == ControlType.Document;
+        if (row != null) {
+          if (chrome) row.scope = inside ? "chrome-page" : "chrome-ui";
+          controls.Add(row);
+        }
+        if (row == null || row.role != "field") Visit(node, depth + 1, inside);
       }
       if (Done()) return;
       node = walker.GetNextSibling(node, cache);
@@ -256,7 +264,10 @@ public sealed class ActiveWindow {
     if (hit == null) return;
     var node = hit.GetUpdatedCache(cache);
     var ancestor = node;
-    for (int depth = 0; depth < 32 && ancestor != null; depth++) {
+    // Walk may traverse up to 32 nodes on each side of the document.
+    bool page = false;
+    for (int depth = 0; depth < 64 && ancestor != null && !Done(); depth++) {
+      if (ancestor.Cached.ControlType == ControlType.Document) page = true;
       if (!Allowed(ancestor)) return;
       ancestor = walker.GetParent(ancestor, cache);
       if (ancestor != null && Automation.Compare(ancestor, root)) {
@@ -264,6 +275,7 @@ public sealed class ActiveWindow {
         object pattern;
         if (row != null && (row.role != "button" ||
             node.TryGetCurrentPattern(InvokePattern.Pattern, out pattern))) {
+          if (chrome) row.scope = page ? "chrome-page" : "chrome-ui";
           target = node;
           controls.Add(row);
         }
@@ -341,7 +353,10 @@ function item(value) {
     height < 1
   )
     return null;
-  return { id, name, role, x, y, width, height };
+  const record = { id, name, role, x, y, width, height };
+  if (value.scope === "chrome-page" || value.scope === "chrome-ui")
+    record.scope = value.scope;
+  return record;
 }
 
 function snapshotData(value) {
@@ -364,10 +379,13 @@ function sameTarget(reply, window, expected) {
   )
     return false;
   const current = item(reply.controls[0]);
-  return (
-    current &&
-    Object.keys(expected).every((key) => current[key] === expected[key])
-  );
+  if (!current || current.scope !== expected.scope) return false;
+  // Only a page link hit at the original point can tolerate subpixel jitter.
+  const link = expected.scope === "chrome-page" && expected.role === "link";
+  return Object.keys(expected).every(key =>
+    current[key] === expected[key] ||
+    (link && ["x","y","width","height"].includes(key) &&
+      Math.abs(current[key] - expected[key]) < 1));
 }
 
 function openHelper(start) {

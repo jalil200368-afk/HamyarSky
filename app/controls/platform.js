@@ -108,7 +108,7 @@ function platformAccess() {
     case "win32":
       return new Access(
         require("./windows"),
-        2000,
+        3400,
         new Access(require("./windows").createKeys(), 2000),
       );
     case "linux":

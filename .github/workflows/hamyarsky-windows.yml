@@ -95,7 +95,7 @@ jobs:
           "$hash  app.asar" | Set-Content -Encoding utf8 dist/win-unpacked/resources/app.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Hamyar-kasra-app-only-0.10.3
+          name: Hamyar-kasra-app-only-0.10.4
           path: |
             dist/win-unpacked/resources/app.asar
             dist/win-unpacked/resources/app.sha256

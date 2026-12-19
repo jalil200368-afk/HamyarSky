@@ -129,7 +129,7 @@ function typingField(items, label) {
 }
 
 async function replay(steps, { guard, run, plan }) {
-  let selected;
+  let selected, pageWindow;
   const { signal } = guard;
   let expectedWindow;
   function sameWindow(items) {
@@ -145,10 +145,11 @@ async function replay(steps, { guard, run, plan }) {
       await pause(400, signal, check);
       return;
     }
+    const boundField = selected && (step.action === "type" ||
+      (step.action === "press" && /^enter$/i.test(step.text)));
     const next = plan && steps.slice(steps.indexOf(step) + 1).find(s => s.action !== "wait");
     const typing = next?.action === "type";
-    if (selected && (step.action === "type" ||
-        (step.action === "press" && /^enter$/i.test(step.text)))) {
+    if (boundField) {
       const field = selected;
       bindFocus(async () => {
         const at = await guard.focused();
@@ -158,6 +159,14 @@ async function replay(steps, { guard, run, plan }) {
       });
       if (step.action === "press") selected = undefined;
     } else selected = undefined;
+    if (pageWindow && !boundField && (step.action === "press" || step.action === "type")) {
+      const owner = pageWindow;
+      bindFocus(async () => {
+        const at = await guard.focused();
+        signal.throwIfAborted();
+        if (at?.window !== owner) throw Error("پنجره کروم عوض شد. ادامه متوقف شد.");
+      });
+    }
     const waiting = step.action === "wait for";
     const named = step.action === "click" && step.text;
     if (waiting || step.action === "expect") {
@@ -187,6 +196,7 @@ async function replay(steps, { guard, run, plan }) {
     if (step.action === "label") return step;
     // Only re-observe an unverified target; the executor sends the actual
     // click at most once and still owns the input lock and approval checks.
+    let previous;
     for (let attempt = 0; attempt < 3; attempt++) {
       const frame = await guard.read();
       signal.throwIfAborted();
@@ -204,20 +214,38 @@ async function replay(steps, { guard, run, plan }) {
         expectedWindow = undefined;
         return step;
       }
-      const item = typing ? typingField(items, step.text) : findLabel(items, { label: step.text });
+      let candidates = items;
+      let label = step.text;
+      if (plan) {
+        const page = items.filter(i => i.target.control.scope === "chrome-page");
+        if (pageWindow && items.some(i => i.target.window !== pageWindow))
+          throw Error("پنجره کروم عوض شد.");
+        if (plan.chrome || pageWindow || items.some(i => i.target.control.scope === "chrome-ui") || page.length)
+          candidates = page;
+        if (/^(?:لینک|پیوند) /u.test(label)) {
+          label = label.replace(/^(?:لینک|پیوند) /u,"");
+          candidates = candidates.filter(i => i.role === "link");
+        }
+      }
+      const item = typing ? typingField(candidates, label) : findLabel(candidates, { label });
       if (!item && attempt < 2) {
         await pause(300, signal, check);
         continue;
       }
+      if (plan?.chrome && !candidates.length) throw Error("صفحه کروم پیدا نشد. آن را جلو بیاور.");
       if (typing && !item) throw Error("کادر متن یکتا پیدا نشد. کلیکی انجام نشد.");
       if (!item || hit(items, item.x, item.y) !== item)
         throw Error("Expected one matching control in the active window.");
+      if (plan && previous && (previous.id !== item.target.control.id || previous.role !== item.role))
+        throw Error("شناسه هدف تغییر کرد. کلیکی انجام نشد.");
+      previous = item.target.control;
       expectedWindow ??= item.target.window;
       const matches = await guard.access.run("matches", item.target);
       signal.throwIfAborted();
       await check();
       if (matches === true) {
         expectedWindow = undefined;
+        if (plan && item.target.control.scope === "chrome-page") pageWindow = item.target.window;
         if (typing) selected = item.target;
         return { action: "click", x: item.x, y: item.y };
       }

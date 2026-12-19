@@ -1,16 +1,26 @@
 // Typed commands only. Compile the whole sequence before any input is sent.
 function plan(raw) {
-  const s = raw.trim().replace(/[.؟!]+$/u,"").replace(/^لطفاً?\s+/u,"");
-  if (!/^(?:روی |رو |برو |اسکرول |بزن |کلیک |اینتر|صبر |کروم |صفحه |تایپ |بنویس |دو بار |یه |یک |اول |click |scroll )/iu.test(s)) return null;
+  let s = raw.trim().replace(/[.؟!]+$/u,"").replace(/^لطفاً?\s+/u,"");
+  const chrome = /^(?:توی|تو|داخل|در) (?:گوگل )?(?:کروم|chrome)[،,]?\s+/iu;
+  const scoped = chrome.test(s);
+  s = s.replace(chrome,"");
+  if (!/^(?:سه بار |چهار بار |[1-4۱-۴] ?بار |روی |رو |برو |اسکرول |بزن |کلیک |اینتر|صبر |کروم |صفحه |تایپ |بنویس |دو بار |یه |یک |اول |click |scroll )/iu.test(s)) return null;
   const parts=s.replace(/^اول /,"").split(/\s*(?:،?\s+(?:و\s+)?بعد(?:ش)?\s+|,\s*then\s+|\s+then\s+|،\s*بعد\s*|؛)\s*/iu);
   const lines=[], inputs={};
   if(parts.length>8) throw Error("حداکثر ۸ مرحله وارد کن.");
   for(const part of parts){
     const t=part.trim();
     const m=/^(?:روی |رو |بزن روی |کلیک کن روی |click )(.+?)(?: رو)?(?: کلیک کن| بزن)?$/iu.exec(t);
-    if (/^(?:اسکرول کن پایین|برو پایین|صفحه رو ببر پایین|scroll down|یه صفحه برو پایین|یک صفحه برو پایین|پایین برو|اسکرول پایین)$/i.test(t)) lines.push("press pagedown");
+    const scroll = /^(?:(یک|یه|دو|سه|چهار|[1-4۱-۴])\s*بار\s+)?(?:صفحه (?:رو |را )?)?(?:(?:برو |ببر |اسکرول کن |اسکرول )?(?:به )?(بالا|پایین)(?: ببر| برو| اسکرول کن)?)$/u.exec(t);
+    if (scroll) {
+      const n = ({"یه":1,"یک":1,"دو":2,"سه":3,"چهار":4,"۱":1,"۲":2,"۳":3,"۴":4})[scroll[1]] || Number(scroll[1] || 1);
+      for (let i=0;i<n;i++) {
+        if (i) lines.push("wait");
+        lines.push(scroll[2]==="بالا" ? "press pageup" : "press pagedown");
+      }
+    }
+    else if (/^(?:اسکرول کن پایین|برو پایین|صفحه رو ببر پایین|scroll down|یه صفحه برو پایین|یک صفحه برو پایین|پایین برو|اسکرول پایین)$/i.test(t)) lines.push("press pagedown");
     else if (/^(?:اسکرول کن بالا|برو بالا|صفحه رو ببر بالا|scroll up|بالا برو)$/i.test(t)) lines.push("press pageup");
-    else if(t==="دو بار برو پایین") lines.push("press pagedown","wait","press pagedown");
     else if(/^(?:اینتر(?: رو)? بزن|بزن اینتر|press enter)$/i.test(t)) lines.push("press enter");
     else if(t==="صبر کن") lines.push("wait");
     else if(/^کروم (?:رو )?باز کن$/.test(t)) lines.push("open chrome");
@@ -25,6 +35,8 @@ function plan(raw) {
       throw Error("مرحله نامشخص است. نمونه: روی Hardware کلیک کن بعد برو پایین");
     }
   }
-  return {lines,inputs};
+  if (lines.length > 8) throw Error("حداکثر ۸ مرحله وارد کن.");
+  if (scoped && !lines[0]?.startsWith("click ")) throw Error("اول محل کلیک در صفحه کروم را مشخص کن.");
+  return scoped ? {lines,inputs,chrome:true} : {lines,inputs};
 }
 module.exports={plan};
