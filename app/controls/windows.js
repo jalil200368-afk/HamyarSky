@@ -110,6 +110,34 @@ public sealed class ActiveWindow {
     cache.Add(AutomationElement.BoundingRectangleProperty);
   }
 
+  public bool IsChrome() { return chrome; }
+
+  // Chrome can return a document Group from FromPoint during a standalone
+  // probe, even though its fresh Walk hit-tests the actual page link.
+  // Limit recovery to one new bounded scan. Never invoke a control here.
+  public void VerifyScanAt(int x, int y) {
+    if (!chrome || !Active()) return;
+    Walk();
+    ControlInfo selected = UniqueCenter(controls, x, y);
+    controls.Clear();
+    if (selected != null && Active()) controls.Add(selected);
+  }
+
+  public static ControlInfo UniqueCenter(List<ControlInfo> rows, int x, int y) {
+    ControlInfo found = null;
+    foreach (var row in rows) {
+      if (x < row.x || y < row.y || x >= row.x + row.width || y >= row.y + row.height)
+        continue;
+      if (found != null) return null;
+      found = row;
+    }
+    if (found == null || found.scope != "chrome-page" ||
+        (found.role != "link" && found.role != "field") ||
+        Math.Floor(found.x + found.width / 2) != x ||
+        Math.Floor(found.y + found.height / 2) != y) return null;
+    return found;
+  }
+
   public bool Active() {
     int pid;
     return handle != IntPtr.Zero && GetForegroundWindow() == handle &&
@@ -316,6 +344,12 @@ $view = [ActiveWindow]::new($request.self)
 if ($request.window) {
   if ($request.window -cne $view.window) { exit 1 }
   $view.Probe($request.x, $request.y)
+  if ($request.rescan -and !$request.press -and $view.controls.Count -eq 0 -and $view.IsChrome() -and $view.Active()) {
+    $fresh = [ActiveWindow]::new($request.self)
+    if ($fresh.window -cne $request.window -or !$fresh.IsChrome()) { exit 1 }
+    $fresh.VerifyScanAt($request.x, $request.y)
+    $view = $fresh
+  }
 } else {
   $view.Walk()
 }
@@ -439,6 +473,9 @@ function createAdapter(
       request.x = Math.floor(expected.x + expected.width / 2);
       request.y = Math.floor(expected.y + expected.height / 2);
       request.press = press;
+      if (!press && expected.scope === "chrome-page" &&
+          ["link", "field"].includes(expected.role))
+        request.rescan = true;
     }
 
     return new Promise((resolve) => {
