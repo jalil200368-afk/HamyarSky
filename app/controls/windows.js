@@ -73,7 +73,7 @@ public sealed class ActiveWindow {
   readonly CacheRequest cache = new CacheRequest();
   readonly TreeWalker walker = TreeWalker.ControlViewWalker;
   readonly Stopwatch timer = Stopwatch.StartNew();
-  int remaining = 512;
+  int remaining = 1536;
   AutomationElement target;
 
   static string Identity(AutomationElement element, string prefix) {
@@ -140,11 +140,12 @@ public sealed class ActiveWindow {
     var info = element.Cached;
     var type = info.ControlType;
     return info.ProcessId > 0 && info.ProcessId != self && info.IsEnabled && !info.IsPassword && !info.IsOffscreen &&
-      type != ControlType.Edit && type != ControlType.ComboBox && type != ControlType.Spinner &&
+      type != ControlType.Spinner &&
       type != ControlType.Window;
   }
 
   static string Role(ControlType type) {
+    if (type == ControlType.Edit || type == ControlType.ComboBox) return "field";
     if (type == ControlType.Button) return "button";
     if (type == ControlType.Hyperlink) return "link";
     if (type == ControlType.CheckBox) return "checkbox";
@@ -188,7 +189,7 @@ public sealed class ActiveWindow {
   }
 
   bool Done() {
-    return remaining <= 0 || timer.ElapsedMilliseconds >= 600 || controls.Count >= 96;
+    return remaining <= 0 || timer.ElapsedMilliseconds >= 1300 || controls.Count >= 224;
   }
 
   public void Walk() { Visit(root, 0); }
@@ -201,7 +202,7 @@ public sealed class ActiveWindow {
       if (Allowed(node)) {
         var row = Read(node);
         if (row != null) controls.Add(row);
-        Visit(node, depth + 1);
+        if (row == null || row.role != "field") Visit(node, depth + 1);
       }
       if (Done()) return;
       node = walker.GetNextSibling(node, cache);
@@ -274,6 +275,7 @@ if ($request.press -and [Console]::ReadLine() -ceq 'invoke') {
 const roles = new Set([
   "button",
   "link",
+  "field",
   "tab",
   "checkbox",
   "radio",
@@ -304,7 +306,7 @@ function snapshotData(value) {
   if (
     !token(value?.window) ||
     !Array.isArray(value.controls) ||
-    value.controls.length > 96
+    value.controls.length > 224
   )
     return null;
   const controls = value.controls.map(item).filter(Boolean);
@@ -359,7 +361,7 @@ function openHelper(start) {
 
 function createAdapter(
   start = process.platform === "win32" && spawn,
-  { timeout = 1850 } = {},
+  { timeout = 3200 } = {},
 ) {
   function run(method, options) {
     const { window, control, signal, check } = options ?? {};
