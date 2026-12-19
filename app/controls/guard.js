@@ -1,6 +1,7 @@
 const { setTimeout: wait } = require("node:timers/promises");
 const { controlMap, hints, hit, pointTarget, findLabel } = require("./map");
 const { cost, needsHand } = require("./cost");
+const { pageControls, navigationEvidence } = require("../navigation-evidence");
 
 const uncertain =
   "No visible change. Inspect the next image. Do not repeat this input or assume it worked.";
@@ -239,9 +240,10 @@ class Guard {
     const hands = this.hands();
     const at = bounds && (await this.access.focus());
     if (!at) return null;
-    const { window, field } = at;
+    const { window, field, app } = at;
     return {
       window,
+      ...(app ? {app} : {}),
       ...hands,
       frame: place(at.frame, bounds),
       field: field && { id: field.id, ...place(field, bounds) },
@@ -351,7 +353,7 @@ class Guard {
     if (!cached || performance.now() - cached.at >= 180) return null;
     return cached;
   }
-  async before(step, check, { requireReview = false } = {}) {
+  async before(step, check, { requireReview = false, strict = false } = {}) {
     const { signal, observation } = this;
     this.cached = null;
     // What an earlier step knew about the person's clicks is out of date.
@@ -464,7 +466,7 @@ class Guard {
     }
     await check();
     if (!item) return { frame };
-    if (centerButton(step, item)) {
+    if (centerButton(step, item) && !(strict && item.target.control.scope === "chrome-page")) {
       // Native activation can await a slow app. Preserve takeover while it runs.
       let paused;
       const poll = setInterval(
@@ -491,7 +493,7 @@ class Guard {
       // The button didn't answer in time and nothing was pressed. The pointer
       // clicks it instead, if it still looks the same.
       if (ok === "unsent")
-        return { frame, target: item.target, unanswered: true };
+        return { frame, target: item.target, unanswered: true, strict };
       // A timed-out activation may have succeeded. Never send a second click.
       if (!ok)
         throw Error(
@@ -499,7 +501,7 @@ class Guard {
         );
       return { pressed: true, hands };
     }
-    return { frame, target: item.target };
+    return { frame, target: item.target, strict };
   }
   // Typing takes a while, and by clicking the person can choose another box, or
   // another chat in the same one. Call this before each part of the text. A page
@@ -511,13 +513,14 @@ class Guard {
         throw Error("Paused · You took control");
     };
   }
-  async recheck({ target, frame, unanswered }, step) {
+  async recheck({ target, frame, unanswered, strict }, step) {
     const { signal } = this;
     const same =
       target &&
       (unanswered ? "late" : await this.access.run("matches", target));
     signal.throwIfAborted();
     if (same === "late") {
+      if (strict) stale();
       // The helper on Windows was too slow to say, which happens on a slow
       // computer. Then the picture decides, as it does for a control without a
       // name, and the button's window must still be the one with the keyboard.
@@ -560,7 +563,7 @@ class Guard {
   // sent its input, how many of each that input added, whether keys follow,
   // which window was in front, if the system says so right away, and whether the
   // app was there.
-  async after(step, more, { arrived = false, settle = false, hand } = {}) {
+  async after(step, more, { arrived = false, settle = false, hand, strict = false, beforeMap, selected } = {}) {
     if (!mutates(step)) return "";
     this.newest = null;
     // Any other input can send the words or open another conversation.
@@ -670,7 +673,36 @@ class Guard {
         if (performance.now() >= until + (early ? patience : 0)) break;
       }
     }
-    const sent = same && local && arrived;
+    let sent = same && local && arrived;
+    if (strict) {
+      // A linked document can navigate without changing the clicked rectangle.
+      // Compare fresh accessible controls, with at most one read-only retry.
+      const prior=await beforeMap || [];
+      const control=selected?.control;
+      const pageAction=pageControls(prior).length && (
+        (local && control?.role==="link" && control.scope==="chrome-page") ||
+        (step.action==="press" && /^(?:pageup|pagedown|enter)$/i.test(step.text)) ||
+        step.action==="scroll"
+      );
+      if(pageAction){
+        let verified=false;
+        for(let i=0;i<2;i++){
+          signal.throwIfAborted();
+          const map=await this.map();
+          if(navigationEvidence(prior,map)){verified=true;break;}
+          if(!i)await this.delay(350);
+        }
+        signal.throwIfAborted();
+        same=!verified;
+        sent=false;
+      } else if (local && control?.role==="field" && sent) {
+        // A field may have no focus outline. The existing per-character
+        // focus check will independently confirm it before any typing.
+        if(!at?.field)at=await this.focused();
+        if(at?.window===selected.window && at.field?.id===control.id) {same=false;sent=false;}
+        else if(following?.action!=="type")sent=false;
+      } else if (sent) sent=false; // Never report pointer arrival as success.
+    }
     // What follows would go to the wrong place if the old window still has the
     // keys after opening an app, or another box after typing. Look again first.
     // So would they after the person clicked something meanwhile.

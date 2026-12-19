@@ -548,8 +548,8 @@ test("Windows stops starting a helper that never answers", async () => {
   adapter.dispose();
 });
 
-test("Chrome page link and field recovery retains exact native identity", async () => {
-  for (const role of ["link", "field"]) {
+test("Chrome page control recovery retains exact native identity without invoking", async () => {
+  for (const role of ["link", "field", "button", "checkbox", "radio", "tab", "menuitem", "switch"]) {
     const row = {...control, role, scope:"chrome-page"};
     for (const change of [{}, {id:"c".repeat(64)}, {scope:"chrome-ui"}, {name:"Different"}, {x:row.x+20}]) {
       const child=bridge();
@@ -560,7 +560,7 @@ test("Chrome page link and field recovery retains exact native identity", async 
       assert.equal(await result,Object.keys(change).length===0);
     }
   }
-  for (const row of [{...control,scope:"chrome-page"}, {...control,role:"link",scope:"chrome-ui"}]) {
+  for (const row of [{...control,scope:"chrome-ui"}, {...control,role:"link",scope:"chrome-ui"}]) {
     const child=bridge();
     const result=child.adapter.matches({window,control:row});
     assert.equal(JSON.parse(child.lines[0]).rescan,undefined);

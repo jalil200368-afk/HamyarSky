@@ -30,7 +30,7 @@ using System.Windows;
 using System.Windows.Automation;
 
 public sealed class ControlInfo {
-  public string id, role, name, scope;
+  public string id, role, name, scope, region;
   public double x, y, width, height;
 
   public bool Same(ControlInfo other) {
@@ -50,7 +50,7 @@ public sealed class Place {
 }
 
 public sealed class FocusInfo {
-  public string window;
+  public string window, app;
   public Place frame, field;
 }
 
@@ -65,7 +65,8 @@ public sealed class ActiveWindow {
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Pixel point);
   struct Pixel { public int x, y; }
 
-  public string window;
+  public string window, app, documentId;
+  public Place frame, document;
   public List<ControlInfo> controls = new List<ControlInfo>();
   readonly IntPtr handle;
   readonly int owner, self;
@@ -99,8 +100,10 @@ public sealed class ActiveWindow {
       throw new InvalidOperationException();
     using (var app = Process.GetProcessById(owner))
     {
-      chrome = String.Equals(app.ProcessName, "chrome", StringComparison.OrdinalIgnoreCase);
+      this.app = app.ProcessName.ToLowerInvariant();
+      chrome = String.Equals(this.app, "chrome", StringComparison.Ordinal);
       window = Identity(root, owner + ":" + app.StartTime.Ticks + ":" + handle);
+      frame = Place.From(root.Current.BoundingRectangle);
     }
     cache.Add(AutomationElement.ControlTypeProperty);
     cache.Add(AutomationElement.ProcessIdProperty);
@@ -132,7 +135,6 @@ public sealed class ActiveWindow {
       found = row;
     }
     if (found == null || found.scope != "chrome-page" ||
-        (found.role != "link" && found.role != "field") ||
         Math.Floor(found.x + found.width / 2) != x ||
         Math.Floor(found.y + found.height / 2) != y) return null;
     return found;
@@ -150,7 +152,7 @@ public sealed class ActiveWindow {
   public static FocusInfo Focus(int self) {
     var view = new ActiveWindow(self);
     var info = new FocusInfo {
-      window = view.window, frame = Place.From(view.root.Current.BoundingRectangle)
+      window = view.window, app = view.app, frame = view.frame
     };
     try {
       var element = AutomationElement.FocusedElement;
@@ -259,6 +261,8 @@ public sealed class ActiveWindow {
     try { preferred = BrowserDocument(); }
     catch (Exception) { preferred = null; }
     if (preferred != null && Active()) {
+      document = Place.From(preferred.Current.BoundingRectangle);
+      try { documentId = Identity(preferred, window); } catch (Exception) { documentId = null; }
       documentPass = true;
       try { Visit(preferred, 0, true); }
       catch (ElementNotAvailableException) { }
@@ -267,20 +271,28 @@ public sealed class ActiveWindow {
     if (Active()) Visit(root, 0, false);
   }
 
-  void Visit(AutomationElement parent, int depth, bool page) {
+  // Context is the nearest structural ancestor, not a string from the page.
+  static string Region(ControlType type, string inherited) {
+    if (type == ControlType.Table || type == ControlType.DataGrid || type == ControlType.DataItem) return "table";
+    if (type == ControlType.List || type == ControlType.ListItem) return "list";
+    return inherited;
+  }
+  void Visit(AutomationElement parent, int depth, bool page, string region = "other") {
     if (depth >= 32 || Done() || PageBudgetUsed()) return;
     var node = walker.GetFirstChild(parent, cache);
     while (node != null && !Done()) {
       remaining--;
       if (PageBudgetUsed()) return;
       if (Allowed(node) && (documentPass || preferred == null || !Automation.Compare(node, preferred))) {
+        string nextRegion = Region(node.Cached.ControlType, region);
         var row = Read(node);
         bool inside = page || node.Cached.ControlType == ControlType.Document;
         if (row != null) {
           if (chrome) row.scope = inside ? "chrome-page" : "chrome-ui";
+          row.region = nextRegion;
           controls.Add(row);
         }
-        if (row == null || row.role != "field") Visit(node, depth + 1, inside);
+        if (row == null || row.role != "field") Visit(node, depth + 1, inside, nextRegion);
       }
       if (Done()) return;
       node = walker.GetNextSibling(node, cache);
@@ -294,8 +306,10 @@ public sealed class ActiveWindow {
     var ancestor = node;
     // Walk may traverse up to 32 nodes on each side of the document.
     bool page = false;
+    string region = "other";
     for (int depth = 0; depth < 64 && ancestor != null && !Done(); depth++) {
       if (ancestor.Cached.ControlType == ControlType.Document) page = true;
+      if (region == "other") region = Region(ancestor.Cached.ControlType, region);
       if (!Allowed(ancestor)) return;
       ancestor = walker.GetParent(ancestor, cache);
       if (ancestor != null && Automation.Compare(ancestor, root)) {
@@ -304,6 +318,7 @@ public sealed class ActiveWindow {
         if (row != null && (row.role != "button" ||
             node.TryGetCurrentPattern(InvokePattern.Pattern, out pattern))) {
           if (chrome) row.scope = page ? "chrome-page" : "chrome-ui";
+          row.region = region;
           target = node;
           controls.Add(row);
         }
@@ -390,9 +405,16 @@ function item(value) {
   const record = { id, name, role, x, y, width, height };
   if (value.scope === "chrome-page" || value.scope === "chrome-ui")
     record.scope = value.scope;
+  if (["table", "list", "other"].includes(value.region)) record.region = value.region;
   return record;
 }
 
+function safeBox(value) {
+  if (!value) return null;
+  const { x, y, width, height } = value;
+  return [x,y,width,height].every(n => Number.isFinite(n) && Math.abs(n) <= 1_000_000) &&
+    width > 0 && height > 0 ? { x,y,width,height } : null;
+}
 function snapshotData(value) {
   if (
     !token(value?.window) ||
@@ -402,7 +424,11 @@ function snapshotData(value) {
     return null;
   const controls = value.controls.map(item).filter(Boolean);
   if (new Set(controls.map((c) => c.id)).size !== controls.length) return null;
-  return { window: value.window, controls };
+  const snapshot = { window: value.window, controls };
+  if (typeof value.app === "string" && /^[a-z0-9._-]{1,48}$/.test(value.app)) snapshot.app = value.app;
+  if (token(value.documentId)) snapshot.documentId = value.documentId;
+  for (const key of ["frame","document"]) { const box = safeBox(value[key]); if (box) snapshot[key] = box; }
+  return snapshot;
 }
 
 function sameTarget(reply, window, expected) {
@@ -473,8 +499,8 @@ function createAdapter(
       request.x = Math.floor(expected.x + expected.width / 2);
       request.y = Math.floor(expected.y + expected.height / 2);
       request.press = press;
-      if (!press && expected.scope === "chrome-page" &&
-          ["link", "field"].includes(expected.role))
+      // Recovery verifies a center but never performs a native invocation.
+      if (!press && expected.scope === "chrome-page")
         request.rescan = true;
     }
 

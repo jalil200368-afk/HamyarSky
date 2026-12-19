@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: hamyarsky-windows-build
@@ -22,6 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -67,7 +69,36 @@ jobs:
             $g.Dispose()
             $b.Dispose()
           }
+      - name: Reuse verified 0.10.5 native servers when source is unchanged
+        id: reuse
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          "reused=false" >> $env:GITHUB_OUTPUT
+          $base = '53d0c5f0993bb0895e0f7fbecc013b456fbbb23a'
+          git diff --quiet $base HEAD -- scripts/native-build.js scripts/llama.js scripts/whisper.js app/whisper.js package-lock.json
+          if ($LASTEXITCODE -ne 0) { Write-Host 'Native inputs changed or unavailable; compile.'; exit 0 }
+          $zip = Join-Path $env:RUNNER_TEMP 'hamyar-verified-0.10.5-servers.zip'
+          $src = Join-Path $env:RUNNER_TEMP 'hamyar-verified-0.10.5-servers'
+          try {
+            $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+            Invoke-WebRequest -Uri 'https://api.github.com/repos/jalil200368-afk/HamyarSky/actions/artifacts/17316107442/zip' -Headers $headers -OutFile $zip -TimeoutSec 120
+            if ((Get-FileHash $zip -Algorithm SHA256).Hash -ine '85519691b588e22e9fd56ea746e43e02321f16ae6bcceb6cda251b2676b58648') { throw 'Artifact digest differs' }
+            Expand-Archive -LiteralPath $zip -DestinationPath $src -Force
+            $root = $src
+            if (Test-Path "$src/vendor/whisper/win-x64") { $root = Join-Path $src 'vendor' }
+            $files = @('whisper/win-x64/whisper-server.exe','whisper/win-x64/whisper-server-compat.exe','whisper/win-x64/ggml-base-q5_1.bin','whisper/win-x64/LICENSE','llama/win-x64/llama-server.exe','llama/win-x64/LICENSE')
+            foreach ($file in $files) { if (!(Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) { throw "Missing $file" } }
+            foreach ($file in $files) {
+              $dest = Join-Path "$PWD/vendor" $file
+              New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+              Copy-Item -LiteralPath (Join-Path $root $file) -Destination $dest -Force
+            }
+            "reused=true" >> $env:GITHUB_OUTPUT
+          } catch { Write-Host 'Previous verified artifact unavailable; compile instead.' }
       - name: Compile local servers
+        if: steps.reuse.outputs.reused != 'true'
         run: npm run servers
       - name: Preserve compiled local servers for recovery
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -95,7 +126,7 @@ jobs:
           "$hash  app.asar" | Set-Content -Encoding utf8 dist/win-unpacked/resources/app.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Hamyar-kasra-app-only-0.10.5
+          name: Hamyar-kasra-app-only-0.10.6
           path: |
             dist/win-unpacked/resources/app.asar
             dist/win-unpacked/resources/app.sha256

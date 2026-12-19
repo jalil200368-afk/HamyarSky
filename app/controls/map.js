@@ -45,6 +45,7 @@ function focusData(value, token) {
   const at = token(field?.id) && box(field);
   return {
     window,
+    ...(typeof value.app === "string" && /^[a-z0-9._-]{1,48}$/.test(value.app) ? { app: value.app } : {}),
     frame: box(value.frame),
     field: at ? { id: field.id, ...at } : null,
   };
@@ -82,7 +83,18 @@ function controlMap(snapshot, bounds) {
       top = ((y - bounds.y) * 1000) / bounds.height;
     const w = (width * 1000) / bounds.width,
       h = (height * 1000) / bounds.height;
+    // Coordinates for spatial words are relative to the actual document/window,
+    // not the monitor, and physical coordinates stay local.
+    const area = (control.scope === "chrome-page" ? snapshot.document : snapshot.frame);
+    const relative = area && area.width > 0 && area.height > 0 ? {
+      x: (x + width / 2 - area.x) / area.width,
+      y: (y + height / 2 - area.y) / area.height,
+    } : null;
     items.push({
+      ...(snapshot.app ? { app: snapshot.app } : {}),
+      ...(relative ? { relative } : {}),
+      ...(control.scope === "chrome-page" && snapshot.documentId ? { documentId: snapshot.documentId } : {}),
+      ...(control.region ? { region: control.region } : {}),
       name,
       role: control.role,
       left,
@@ -140,7 +152,7 @@ function pointTarget(text, language = "auto", limit = 96) {
 function languageLabel(name) {
   return name.replace(/\s+[0-9۰-۹٠-٩]{1,3}(?:[,٬. \u00a0][0-9۰-۹٠-٩]{3}){0,3}\+?\s+(?:مقاله|articles?|مقالات)$/iu, "");
 }
-function findLabel(items, { label, button }) {
+function matchingLabels(items, { label, button }) {
   const normalize = s => s.normalize("NFC").replace(/ي/g,"ی").replace(/ك/g,"ک").replace(/\s+/gu," ").toLowerCase().trim();
   const query = normalize(label);
   const shortName = button?.toLowerCase();
@@ -152,6 +164,10 @@ function findLabel(items, { label, button }) {
       );
     return (role === "link" && languageLabel(fullName).replace(/\s+\([0-9۰-۹]+\)$/u, "") === query) || fullName === query || fullName + " " + role === query;
   });
+  return matches;
+}
+function findLabel(items, query) {
+  const matches = matchingLabels(items, query);
   return matches.length === 1 ? matches[0] : null;
 }
 module.exports = {
@@ -161,5 +177,6 @@ module.exports = {
   hit,
   pointTarget,
   findLabel,
+  matchingLabels,
   cleanName,
 };

@@ -1130,6 +1130,7 @@ function stop(message = "") {
   sharing.end();
   live?.close();
   live = null;
+  onDevice?.release();
   // Ends GNOME's screen sharing. Only a new command or voice session opens it.
   driver.close?.();
   // Release the OCR pool with the session; a new one is built on demand.
@@ -1169,6 +1170,7 @@ function finish(message, kind = "done") {
     idleTimer = setTimeout(() => {
       live?.close();
       live = null;
+      if(!busy && !voice)onDevice?.release();
     }, 90000);
   }
 }
@@ -1409,13 +1411,13 @@ async function act(steps, localOnly = false) {
 }
 // A workflow resolves names as the desktop changes. Keep ownership of the
 // desktop and the expected pointer for the entire sequence, including waits.
-async function runBatch(steps, localOnly, resolveStep) {
+async function runBatch(steps, localOnly, resolveStep, strictWorkflow = false) {
   if (executing === epoch || reviewing())
     throw Error("Paused · Another action is pending.");
   const token = (executing = epoch);
   countInput();
   try {
-    return await execute(steps, localOnly, resolveStep);
+    return await execute(steps, localOnly, resolveStep, strictWorkflow);
   } finally {
     if (executing === token) executing = undefined;
   }
@@ -1442,7 +1444,7 @@ async function keyboardTarget(signal, check, expected) {
   if (!target) throw Error("Paused · The target changed. Ask again.");
   return target;
 }
-async function execute(steps, localOnly, resolveStep) {
+async function execute(steps, localOnly, resolveStep, strictWorkflow = false) {
   disarm();
   if (!localOnly) shortcuts.reset();
   const token = epoch;
@@ -1519,9 +1521,10 @@ async function execute(steps, localOnly, resolveStep) {
       ownPointer && s.x != null && (a === "move" || pointerInput)
         ? showPointer(s)
         : null;
+    const beforeMap = strictWorkflow ? guard.observation?.map : null;
     const before = localOnly
       ? {}
-      : await guard.before(s, check, { requireReview: !!resolveStep });
+      : await guard.before(s, check, { requireReview: !!resolveStep, strict: strictWorkflow });
     if (token !== epoch) throw Error("Cancelled");
     let arrived = false;
     // What the person does from here on isn't part of this step. `own` is what
@@ -1553,10 +1556,14 @@ async function execute(steps, localOnly, resolveStep) {
       if (localOnly) return;
       if (token !== epoch) throw Error("Cancelled");
       if (a === "move") return guard.hover(s, before);
-      const feedback = await guard.after(s, steps[index + 1], {
+      const following = strictWorkflow ? steps.slice(index + 1).find(x => x.action !== 'wait') : steps[index + 1];
+      const feedback = await guard.after(s, following, {
         arrived,
         settle: true,
         hand,
+        strict: strictWorkflow,
+        beforeMap,
+        selected: before.target,
       });
       if (feedback) result = [result, feedback].filter(Boolean).join(" ");
     };
@@ -1814,7 +1821,12 @@ function connect() {
     workflow: (text) => {
       request = text;
       acted = false;
-      return isWorkflow(text) ? runWorkflow(text, true) : undefined;
+      if (isWorkflow(text)) return runWorkflow(text, true);
+      if (process.platform !== 'win32') return;
+      try {
+        const plan = require('./kasra-plan').plan(text);
+        if (plan) return runWorkflow(text, true, undefined, plan);
+      } catch (error) { return Promise.resolve(error.message); }
     },
     observe: (frame, share = true) =>
       guard.observe(frame, share && config.shareControls === true),
@@ -2056,7 +2068,7 @@ function runWorkflow(input, voice, failed, plan) {
       // Pure labels use the same validated path as a direct overlay command.
       // Even one non-label step requires takeover checks from the start.
       if (steps.every((step) => step.action === "label")) return act(steps);
-      return runBatch(steps, false, resolveStep);
+      return runBatch(steps, false, resolveStep, !!plan);
     },
   }).catch((error) => {
     failed?.();
@@ -2175,7 +2187,9 @@ async function run(input) {
   const target = !step && !website && pointTarget(input, config.language);
   let plan;
   try {
-    if (!step && !website && !isWorkflow(input) && process.platform === "win32") plan = require("./kasra-plan").plan(input);
+    if (!website && !isWorkflow(input) && process.platform === "win32" &&
+      (!step || step.action === "scroll" || (step.action === "press" && /^(pageup|pagedown)$/i.test(step.text))))
+      plan = require("./kasra-plan").plan(input);
   } catch (error) { return finish(error.message, "reply"); }
   const saved = !!plan || isWorkflow(input);
   // File operations stay local on GNOME. Replay still requests sharing.

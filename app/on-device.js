@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { PackagedServer } = require("./whisper");
 const { download } = require("./download");
+const { pressure, enoughMemory } = require("./resource-policy");
 
 const program = (platform) =>
   platform === "win32" ? "llama-server.exe" : "llama-server";
@@ -68,7 +69,8 @@ class OnDevice {
     memory = os.totalmem(),
     server,
   }) {
-    Object.assign(this, { folder, changed, request, memory });
+    Object.assign(this, { folder, changed, request, memory, programs });
+    this.managed = !server;
     this.server = server || new ModelServer(programs, folder);
     this.phase = "idle";
     this.done = this.have();
@@ -164,6 +166,33 @@ class OnDevice {
   cancel() {
     this.controller?.abort();
   }
+  // CPU and available RAM checks are local, sampled only while our server
+  // exists. Stop only our child, not Chrome, a VM, or any other process.
+  watchPressure() {
+    if (!this.managed || this.pressureTimer) return;
+    const sample = () => os.cpus().reduce((v,c) => {
+      v.idle += c.times.idle; v.total += Object.values(c.times).reduce((a,b)=>a+b,0); return v;
+    },{idle:0,total:0});
+    let last=sample(),high=0;
+    this.pressureTimer=setInterval(()=>{
+      const now=sample(), elapsed=now.total-last.total;
+      const cpu=elapsed>0 ? 1-(now.idle-last.idle)/elapsed : 0;
+      last=now;
+      const decision=pressure({free:os.freemem(),cpu,previous:high});
+      high=decision.high;
+      if(decision.stop){
+        this.blockedUntil=Date.now()+15000;
+        this.release();
+      }
+    },2000);
+    this.pressureTimer.unref?.();
+  }
+  release() {
+    clearInterval(this.pressureTimer); this.pressureTimer=null;
+    if(!this.managed || (!this.server.child && !this.server.starting))return;
+    this.server.close();
+    this.server=new ModelServer(this.programs,this.folder);
+  }
   async start() {
     if (!this.server.available())
       throw Error("The local model isn’t part of this version of Opensky.");
@@ -171,14 +200,21 @@ class OnDevice {
       throw Error("The local model is still downloading. Try again soon.");
     if (!this.complete())
       throw Error("The local model isn’t here yet. Download it in Settings.");
-    if (os.freemem() < 3 * 1024 ** 3 && !this.server.child)
-      throw Error("رم آزاد کمتر از ۳ گیگابایت است. برنامه‌های اضافی را ببند.");
+    if (Date.now()<(this.blockedUntil||0)) throw Error("مدل برای جلوگیری از فشار سیستم متوقف شد. کمی صبر کن.");
+    if (!enoughMemory(os.freemem(),!!this.server.child)) {
+      this.release();
+      throw Error("رم آزاد کافی نیست. مدل متوقف شد.");
+    }
+    this.watchPressure();
     return this.server.start().catch(() => {
+      if(Date.now()<(this.blockedUntil||0))throw Error("مدل برای کاهش فشار سیستم متوقف شد.");
+      clearInterval(this.pressureTimer);this.pressureTimer=null;
       throw Error("The local model couldn’t start.");
     });
   }
   close() {
     this.cancel();
+    clearInterval(this.pressureTimer); this.pressureTimer=null;
     this.server.close();
   }
 }

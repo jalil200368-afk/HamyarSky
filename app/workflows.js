@@ -9,6 +9,7 @@ const {
   withoutCommandPrefix,
 } = require("./commands");
 const { findLabel, hit } = require("./controls/map");
+const { targetIntent, within, resolveTarget } = require("./target-intent");
 
 // Reserve these prefixes even on a typo in the arguments. Never forward a
 // malformed definition or a missing workflow's inputs to the model.
@@ -129,13 +130,23 @@ function typingField(items, label) {
 }
 
 async function replay(steps, { guard, run, plan }) {
-  let selected, pageWindow;
+  let selected, planWindow, openedApp;
   const { signal } = guard;
   let expectedWindow;
+  const appMatches = (actual,wanted) => !wanted || actual === wanted ||
+    (wanted === "calculator" && actual === "calculatorapp");
+  const browserItems = items => items.some(i => ["chrome-page","chrome-ui"].includes(i.target.control.scope));
+  function wantedApp() { return plan?.app || (plan?.chrome ? "chrome" : openedApp); }
+  function checkApp(items) {
+    const wanted = wantedApp();
+    if (!wanted) return;
+    if (items.some(i => i.app ? appMatches(i.app,wanted) : wanted==="chrome" && browserItems(items))) return;
+    throw Error(wanted==="chrome" ? "پنجره کروم فعال نیست یا کنترل‌های آن خوانده نشد." : "برنامه موردنظر فعال نیست.");
+  }
   function sameWindow(items) {
     if (
-      expectedWindow &&
-      items.some((item) => item.target.window !== expectedWindow)
+      (expectedWindow || planWindow) &&
+      items.some((item) => item.target.window !== (expectedWindow || planWindow))
     )
       throw Error("The active window changed.");
   }
@@ -159,12 +170,22 @@ async function replay(steps, { guard, run, plan }) {
       });
       if (step.action === "press") selected = undefined;
     } else selected = undefined;
-    if (pageWindow && !boundField && (step.action === "press" || step.action === "type")) {
-      const owner = pageWindow;
+    if (plan && !boundField && (step.action === "press" || step.action === "type" || step.action === "scroll")) {
+      // Check the window immediately before each input. A scroll-only command
+      // binds the currently selected app; it must never move to another one.
+      if (!planWindow) {
+        const at = await guard.focused();
+        signal.throwIfAborted();
+        if (!at?.window || !appMatches(at.app,wantedApp()))
+          throw Error("پنجره یا برنامه موردنظر فعال نیست.");
+        planWindow = at.window;
+      }
+      const owner = planWindow;
       bindFocus(async () => {
         const at = await guard.focused();
         signal.throwIfAborted();
-        if (at?.window !== owner) throw Error("پنجره کروم عوض شد. ادامه متوقف شد.");
+        if (at?.window !== owner || (at.app && !appMatches(at.app,wantedApp())))
+          throw Error("پنجره برنامه یا کروم عوض شد. ادامه متوقف شد.");
       });
     }
     const waiting = step.action === "wait for";
@@ -194,6 +215,13 @@ async function replay(steps, { guard, run, plan }) {
       }
     }
     if (step.action === "label") return step;
+    if (plan && step.action === "open") {
+      // Only an explicit open command may deliberately rebind the workflow.
+      planWindow = undefined;
+      openedApp = step.text.toLowerCase();
+      return step;
+    }
+    const intent = plan && named ? targetIntent(step.text) : null;
     // Only re-observe an unverified target; the executor sends the actual
     // click at most once and still owns the input lock and approval checks.
     let previous;
@@ -204,39 +232,46 @@ async function replay(steps, { guard, run, plan }) {
       guard.saw?.(frame);
       await guard.observe(frame);
       signal.throwIfAborted();
-      if (!named && !expectedWindow) return step;
+      if (!named && !expectedWindow && !planWindow && !plan) return step;
       const items = await guard.observation.map;
       signal.throwIfAborted();
       sameWindow(items);
-      if (expectedWindow && !items.length)
-        throw Error("The active window changed.");
+      if ((expectedWindow || planWindow) && !items.length && named)
+        throw Error(plan ? "کنترل‌های پنجره خوانده نشد. ادامه متوقف شد." : "The active window changed.");
       if (!named) {
         expectedWindow = undefined;
+        if (plan && items.length) checkApp(items);
         return step;
       }
-      let candidates = items;
-      let label = step.text;
+      let candidates=items, item;
       if (plan) {
-        const page = items.filter(i => i.target.control.scope === "chrome-page");
-        if (pageWindow && items.some(i => i.target.window !== pageWindow))
-          throw Error("پنجره کروم عوض شد.");
-        if (plan.chrome || pageWindow || items.some(i => i.target.control.scope === "chrome-ui") || page.length)
-          candidates = page;
-        if (/^(?:لینک|پیوند) /u.test(label)) {
-          label = label.replace(/^(?:لینک|پیوند) /u,"");
-          candidates = candidates.filter(i => i.role === "link");
+        if (!items.length && attempt < 2) {
+          await pause(200,signal,check);
+          continue;
         }
-      }
-      const item = typing ? typingField(candidates, label) : findLabel(candidates, { label });
+        checkApp(items);
+        const page = items.filter(i => i.target.control.scope === "chrome-page");
+        // Preserve the established default for Chrome web content, but honor
+        // explicitly requested browser UI (e.g. address bar).
+        if (intent.scope) candidates=items.filter(i=>i.target.control.scope===intent.scope);
+        else if (plan.chrome || browserItems(items)) candidates=page;
+        if (typing) item=typingField(within(candidates,intent),intent.label);
+        else {
+          const resolved=resolveTarget(candidates,intent);
+          if(resolved.count>1)
+            throw Error("چند کنترل هم‌نام پیدا شد. سمت راست، چپ، فهرست، جدول یا شماره هدف را مشخص کن.");
+          item=resolved.item;
+        }
+      } else item=findLabel(candidates,{label:step.text});
       if (!item && attempt < 2) {
-        await pause(300, signal, check);
+        await pause(200, signal, check);
         continue;
       }
-      if (plan?.chrome && !candidates.length) throw Error("صفحه کروم پیدا نشد. آن را جلو بیاور.");
+      if (plan?.chrome && !candidates.length) throw Error("کنترل‌های کروم در محدوده موردنظر پیدا نشد.");
       if (typing && !item) throw Error("کادر متن یکتا پیدا نشد. کلیکی انجام نشد.");
       if (!item || hit(items, item.x, item.y) !== item)
-        throw Error("Expected one matching control in the active window.");
-      if (plan && previous && (previous.id !== item.target.control.id || previous.role !== item.role))
+        throw Error(plan ? "کنترل یکتا و قابل کلیک در محدوده مشخص‌شده پیدا نشد." : "Expected one matching control in the active window.");
+      if (plan && previous && (previous.id !== item.target.control.id || previous.role !== item.role || previous.region !== item.target.control.region))
         throw Error("شناسه هدف تغییر کرد. کلیکی انجام نشد.");
       previous = item.target.control;
       expectedWindow ??= item.target.window;
@@ -245,7 +280,7 @@ async function replay(steps, { guard, run, plan }) {
       await check();
       if (matches === true) {
         expectedWindow = undefined;
-        if (plan && item.target.control.scope === "chrome-page") pageWindow = item.target.window;
+        if (plan) planWindow ??= item.target.window;
         if (typing) selected = item.target;
         return { action: "click", x: item.x, y: item.y };
       }
@@ -261,7 +296,7 @@ async function replay(steps, { guard, run, plan }) {
 
 async function workflow(text, options) {
   const { directory, voice } = options;
-  if (options.plan && !voice) {
+  if (options.plan) {
     const { lines, inputs } = options.plan;
     return replay(bind(compile(lines), JSON.stringify(inputs)), options);
   }

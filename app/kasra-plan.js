@@ -1,16 +1,21 @@
 // Typed commands only. Compile the whole sequence before any input is sent.
 function plan(raw) {
   let s = raw.trim().replace(/[.؟!]+$/u,"").replace(/^لطفاً?\s+/u,"");
-  const chrome = /^(?:توی|تو|داخل|در) (?:گوگل )?(?:کروم|chrome)[،,]?\s+/iu;
-  const scoped = chrome.test(s);
-  s = s.replace(chrome,"");
-  if (!/^(?:سه بار |چهار بار |[1-4۱-۴] ?بار |روی |رو |برو |اسکرول |بزن |کلیک |اینتر|صبر |کروم |صفحه |تایپ |بنویس |دو بار |یه |یک |اول |click |scroll )/iu.test(s)) return null;
+  const prefix = /^(?:توی|تو|داخل|در)\s+(?:برنامه\s+|مرورگر\s+)?(گوگل کروم|کروم|chrome|مایکروسافت اج|اج|edge|notepad|نوت پد|دفترچه یادداشت|فایل اکسپلورر|file explorer|ماشین حساب|calculator)[،,]?\s+/iu.exec(s);
+  const names = {"گوگل کروم":"chrome","کروم":"chrome","chrome":"chrome","مایکروسافت اج":"msedge","اج":"msedge","edge":"msedge","notepad":"notepad","نوت پد":"notepad","دفترچه یادداشت":"notepad","فایل اکسپلورر":"explorer","file explorer":"explorer","ماشین حساب":"calculator","calculator":"calculator"};
+  const app = prefix ? names[prefix[1].toLowerCase()] : null;
+  const scoped = app === "chrome";
+  if(prefix) s = s.slice(prefix[0].length);
+  if (!/^(?:بالا |پایین |سه بار |چهار بار |[1-4۱-۴] ?بار |روی |رو |برو |اسکرول |بزن |کلیک |اینتر|صبر |کروم |صفحه |تایپ |بنویس |دو بار |یه |یک |اول |click |scroll )/iu.test(s) && !/(?: رو| را) (?:کلیک کن|بزن|انتخاب کن)(?:$|[،؛]|\s+بعد)/u.test(s)) {
+    if(app)throw Error("فرمان این برنامه را مشخص‌تر بگو.");
+    return null;
+  }
   const parts=s.replace(/^اول /,"").split(/\s*(?:،?\s+(?:و\s+)?بعد(?:ش)?\s+|,\s*then\s+|\s+then\s+|،\s*بعد\s*|؛)\s*/iu);
   const lines=[], inputs={};
   if(parts.length>8) throw Error("حداکثر ۸ مرحله وارد کن.");
   for(const part of parts){
-    const t=part.trim();
-    const m=/^(?:روی |رو |بزن روی |کلیک کن روی |click )(.+?)(?: رو)?(?: کلیک کن| بزن)?$/iu.exec(t);
+    const t=part.trim().replace(/^(?:لطفا[ً]?|اول)\s+/u,"");
+    const m=/^(?:روی |رو |بزن روی |کلیک کن روی |click )(.+?)(?: رو| را)?(?: کلیک کن| بزن| انتخاب کن)?$/iu.exec(t) || /^(.+?) (?:رو|را) (?:کلیک کن|بزن|انتخاب کن)$/u.exec(t);
     const scroll = /^(?:(یک|یه|دو|سه|چهار|[1-4۱-۴])\s*بار\s+)?(?:صفحه (?:رو |را )?)?(?:(?:برو |ببر |اسکرول کن |اسکرول )?(?:به )?(بالا|پایین)(?: ببر| برو| اسکرول کن)?)$/u.exec(t);
     if (scroll) {
       const n = ({"یه":1,"یک":1,"دو":2,"سه":3,"چهار":4,"۱":1,"۲":2,"۳":3,"۴":4})[scroll[1]] || Number(scroll[1] || 1);
@@ -36,7 +41,6 @@ function plan(raw) {
     }
   }
   if (lines.length > 8) throw Error("حداکثر ۸ مرحله وارد کن.");
-  if (scoped && !lines[0]?.startsWith("click ")) throw Error("اول محل کلیک در صفحه کروم را مشخص کن.");
-  return scoped ? {lines,inputs,chrome:true} : {lines,inputs};
+  return app ? { lines, inputs, app, ...(scoped ? {chrome:true} : {}) } : {lines,inputs};
 }
 module.exports={plan};
