@@ -126,7 +126,8 @@ public sealed class ActiveWindow {
           !Automation.Compare(element, view.root)) {
         var field = Place.From(element.Current.BoundingRectangle);
         if (field != null) {
-          field.id = Identity(element, view.window);
+          field.id = Identity(element, element.Current.IsPassword || !element.Current.IsEnabled ||
+            element.Current.IsOffscreen ? view.window + ":restricted" : view.window);
           info.field = field;
         }
       }
@@ -183,7 +184,7 @@ public sealed class ActiveWindow {
     string name = element.Current.Name;
     if (String.IsNullOrWhiteSpace(name) || name.Length > 96) return null;
     return new ControlInfo {
-      id = Identity(element, info.ProcessId.ToString()), role = role, name = name,
+      id = Identity(element, role == "field" ? window : info.ProcessId.ToString()), role = role, name = name,
       x = box.X, y = box.Y, width = box.Width, height = box.Height
     };
   }

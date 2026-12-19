@@ -1462,10 +1462,10 @@ async function execute(steps, localOnly, resolveStep) {
     return current;
   };
   for (const [index, step] of steps.entries()) {
-    let s = step;
+    let s = step, verifyField;
     if (resolveStep) {
       await check();
-      s = await resolveStep(step, check);
+      s = await resolveStep(step, check, verify => { verifyField = verify; });
       await check();
       if (!s) continue;
       validate([s]);
@@ -1685,6 +1685,7 @@ async function execute(steps, localOnly, resolveStep) {
     }
     if (a === "press") {
       await checkKeys();
+      if (verifyField) { await verifyField(); await check(); }
       // Otherwise our global stop shortcut intercepts Escape before it
       // reaches the active app (e.g. leaving a text box in Excalidraw).
       const sendEscape =
@@ -1725,6 +1726,7 @@ async function execute(steps, localOnly, resolveStep) {
           return delay(ms);
         },
         target,
+        verifyField,
       );
     else if (a === "type") {
       for (const chunk of mac

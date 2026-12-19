@@ -117,7 +117,19 @@ async function pause(ms, signal, check) {
 
 // The desktop executor owns the input lock and the cursor baseline. It calls
 // this resolver immediately before each step. Only concrete actions leave it.
-async function replay(steps, { guard, run }) {
+function typingField(items, label) {
+  const normalize = s => s.normalize("NFC").toLowerCase().replace(/ي/g,"ی")
+    .replace(/ك/g,"ک").replace(/[\s\u200c]+/gu," ").trim()
+    .replace(/^جست و ?جو/u,"جستجو").replace(/ویکی پدیا/gu,"ویکیپدیا");
+  const search = /^(?:جستجو|جستجو در ویکیپدیا|جستجوی ویکیپدیا|search|search wikipedia)$/u;
+  const query = normalize(label).replace(/^(?:کادر|باکس|نوار|فیلد) /u,"");
+  const fields = items.filter(({ role, name }) => role === "field" &&
+    (search.test(query) ? search.test(normalize(name)) : normalize(name) === query));
+  return fields.length === 1 ? fields[0] : null;
+}
+
+async function replay(steps, { guard, run, plan }) {
+  let selected;
   const { signal } = guard;
   let expectedWindow;
   function sameWindow(items) {
@@ -127,12 +139,25 @@ async function replay(steps, { guard, run }) {
     )
       throw Error("The active window changed.");
   }
-  await run(steps, async (step, check) => {
+  await run(steps, async (step, check, bindFocus) => {
     signal.throwIfAborted();
     if (step.action === "wait") {
       await pause(400, signal, check);
       return;
     }
+    const next = plan && steps.slice(steps.indexOf(step) + 1).find(s => s.action !== "wait");
+    const typing = next?.action === "type";
+    if (selected && (step.action === "type" ||
+        (step.action === "press" && /^enter$/i.test(step.text)))) {
+      const field = selected;
+      bindFocus(async () => {
+        const at = await guard.focused();
+        signal.throwIfAborted();
+        if (!at?.field || at.window !== field.window || at.field.id !== field.control.id)
+          throw Error("کادر انتخاب‌شده دیگر فعال نیست. ادامه متوقف شد.");
+      });
+      if (step.action === "press") selected = undefined;
+    } else selected = undefined;
     const waiting = step.action === "wait for";
     const named = step.action === "click" && step.text;
     if (waiting || step.action === "expect") {
@@ -179,11 +204,12 @@ async function replay(steps, { guard, run }) {
         expectedWindow = undefined;
         return step;
       }
-      const item = findLabel(items, { label: step.text });
+      const item = typing ? typingField(items, step.text) : findLabel(items, { label: step.text });
       if (!item && attempt < 2) {
         await pause(300, signal, check);
         continue;
       }
+      if (typing && !item) throw Error("کادر متن یکتا پیدا نشد. کلیکی انجام نشد.");
       if (!item || hit(items, item.x, item.y) !== item)
         throw Error("Expected one matching control in the active window.");
       expectedWindow ??= item.target.window;
@@ -192,6 +218,7 @@ async function replay(steps, { guard, run }) {
       await check();
       if (matches === true) {
         expectedWindow = undefined;
+        if (typing) selected = item.target;
         return { action: "click", x: item.x, y: item.y };
       }
       if (attempt < 2) await pause(250, signal, check);

@@ -153,7 +153,7 @@ async function foreground(
 // Notepad can repeat the last VK_PACKET character in a burst. Give the
 // receiving window time to process each code point, including surrogate pairs.
 // The caller must supply the window selected before any approval wait.
-async function typeWindowsText(text, driver, check, delay, target) {
+async function typeWindowsText(text, driver, check, delay, target, verifyField) {
   for (const character of text) {
     await check();
     const { active, passing } = driver;
@@ -162,6 +162,7 @@ async function typeWindowsText(text, driver, check, delay, target) {
       (await foreground(active, check, delay, { expected: target, passing }));
     if (!target || now !== target)
       throw Error("Paused · The target changed. Ask again.");
+    if (verifyField) { await verifyField(); await check(); }
     await driver.type(character);
     await delay(15);
   }

@@ -10,7 +10,11 @@ const roles = new Set([
   "menuitem",
   "switch",
 ]);
-const cleanName = (name) =>
+const cleanName = (value) => {
+  const name = typeof value === "string"
+    ? value.replace(/(?<=[\u0621-\u063a\u0641-\u064aپچژکگی])\u200c(?=[\u0621-\u063a\u0641-\u064aپچژکگی])/gu, " ")
+    : value;
+  return (
   typeof name === "string" &&
   name.length <= 96 &&
   !/[\p{Cc}\p{Cf}]/u.test(name) &&
@@ -19,7 +23,8 @@ const cleanName = (name) =>
     name,
   )
     ? name.trim().replace(/\s+/gu, " ")
-    : "";
+    : "");
+};
 
 // Where keys go, as a helper reported it. Anything odd means unknown. An odd
 // control is dropped, so that its whole window has to look the same.
