@@ -1,6 +1,9 @@
-name: HamyarSky Windows build
+name: Hamyar-kasra Windows build
 on:
   workflow_dispatch:
+  push:
+    branches: [hamyar-kasra]
+    paths: ['.github/workflows/hamyarsky-windows.yml']
 
 permissions:
   contents: read
@@ -35,13 +38,42 @@ jobs:
         run: node --test
       - name: Check Windows NSIS compatibility
         run: node scripts/windows-nsis-fix.js
+      - name: Apply Hamyar-kasra identity and validate packaged scripts
+        shell: pwsh
+        run: |
+          node scripts/kasra-brand.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-ChildItem app -Recurse -Filter *.js | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          Add-Type -AssemblyName System.Drawing
+          foreach ($n in 512,32) {
+            $b = [Drawing.Bitmap]::new($n,$n)
+            $g = [Drawing.Graphics]::FromImage($b)
+            $g.Clear([Drawing.Color]::FromArgb(16,49,86))
+            $g.SmoothingMode = 'AntiAlias'
+            $g.ScaleTransform(($n/256),($n/256))
+            $pen = [Drawing.Pen]::new([Drawing.Color]::White,22)
+            $g.DrawLine($pen,47,58,47,198)
+            $g.DrawLine($pen,119,58,119,198)
+            $g.DrawLine($pen,47,128,119,128)
+            $pen.Color = [Drawing.Color]::FromArgb(84,229,196)
+            $g.DrawLine($pen,203,58,134,128)
+            $g.DrawLine($pen,134,128,203,198)
+            $name = if ($n -eq 512) { 'icon' } else { 'tray' }
+            $b.Save("$PWD/assets/$name.png",[Drawing.Imaging.ImageFormat]::Png)
+            $pen.Dispose()
+            $g.Dispose()
+            $b.Dispose()
+          }
       - name: Compile local servers
         run: npm run servers
       - name: Preserve compiled local servers for recovery
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         continue-on-error: true
         with:
-          name: HamyarSky-intermediate-servers
+          name: Hamyar-kasra-intermediate-servers
           path: |
             vendor/whisper/win-x64
             vendor/llama/win-x64
@@ -58,14 +90,14 @@ jobs:
       - name: Calculate SHA256
         shell: pwsh
         run: |
-          $file = Get-Item dist/HamyarSky-*-win-x64-Setup.exe
+          $file = Get-Item dist/Hamyar-kasra-*-win-x64-Setup.exe
           $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
           "$hash  $($file.Name)" | Set-Content -Encoding utf8 dist/SHA256.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: HamyarSky-Windows-x64
+          name: Hamyar-kasra-Windows-x64
           path: |
-            dist/HamyarSky-*-win-x64-Setup.exe
+            dist/Hamyar-kasra-*-win-x64-Setup.exe
             dist/SHA256.txt
           if-no-files-found: error
           retention-days: 7
