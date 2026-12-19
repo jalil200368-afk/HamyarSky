@@ -34,7 +34,7 @@ jobs:
           npm_config_cache: ${{ runner.temp }}/npm-audit
           npm_config_maxsockets: "1"
         run: npm run audit:deps
-      - name: Run offline tests
+      - name: Run offline tests including counted links and updated Windows deadlines
         run: node --test
       - name: Check Windows NSIS compatibility
         run: node scripts/windows-nsis-fix.js
