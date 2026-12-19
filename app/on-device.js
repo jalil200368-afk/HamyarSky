@@ -45,7 +45,7 @@ class ModelServer extends PackagedServer {
     return this.models;
   }
   args(port, prefix) {
-    const threads = String(Math.min(4, Math.max(1, os.availableParallelism() - 2)));
+    const threads = String(Math.min(2, Math.max(1, os.availableParallelism() - 2)));
     return [
       ["--host", "127.0.0.1", "--port", String(port)],
       ["--api-prefix", prefix],
@@ -171,6 +171,8 @@ class OnDevice {
       throw Error("The local model is still downloading. Try again soon.");
     if (!this.complete())
       throw Error("The local model isn’t here yet. Download it in Settings.");
+    if (os.freemem() < 3 * 1024 ** 3 && !this.server.child)
+      throw Error("رم آزاد کمتر از ۳ گیگابایت است. برنامه‌های اضافی را ببند.");
     return this.server.start().catch(() => {
       throw Error("The local model couldn’t start.");
     });
