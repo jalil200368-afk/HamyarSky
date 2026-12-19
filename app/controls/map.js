@@ -141,7 +141,7 @@ function findLabel(items, { label, button }) {
       return (
         role === "button" && (fullName === shortName || fullName === query)
       );
-    return fullName === query || fullName + " " + role === query;
+    return (role === "link" && fullName.replace(/\s+\([0-9۰-۹]+\)$/u, "") === query) || fullName === query || fullName + " " + role === query;
   });
   return matches.length === 1 ? matches[0] : null;
 }
