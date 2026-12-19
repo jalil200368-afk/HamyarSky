@@ -180,6 +180,10 @@ async function replay(steps, { guard, run }) {
         return step;
       }
       const item = findLabel(items, { label: step.text });
+      if (!item && attempt < 2) {
+        await pause(300, signal, check);
+        continue;
+      }
       if (!item || hit(items, item.x, item.y) !== item)
         throw Error("Expected one matching control in the active window.");
       expectedWindow ??= item.target.window;
@@ -202,6 +206,10 @@ async function replay(steps, { guard, run }) {
 
 async function workflow(text, options) {
   const { directory, voice } = options;
+  if (options.plan && !voice) {
+    const { lines, inputs } = options.plan;
+    return replay(bind(compile(lines), JSON.stringify(inputs)), options);
+  }
   const line = voice
     ? request(text)
         .replace(/[.?!。]+$/u, "")
