@@ -2169,15 +2169,16 @@ async function run(input) {
     command === undefined
       ? shortcuts.match(input, config.language)
       : { action: "numbers", command };
-  const target = !step && pointTarget(input, config.language);
+  const website = !step && process.platform === "win32" && require("./web-command").webCommand(input);
+  const target = !step && !website && pointTarget(input, config.language);
   let plan;
   try {
-    if (!step && !isWorkflow(input) && process.platform === "win32") plan = require("./kasra-plan").plan(input);
+    if (!step && !website && !isWorkflow(input) && process.platform === "win32") plan = require("./kasra-plan").plan(input);
   } catch (error) { return finish(error.message, "reply"); }
   const saved = !!plan || isWorkflow(input);
   // File operations stay local on GNOME. Replay still requests sharing.
   const localWorkflow = driver.gnome && saved && managesWorkflows(input);
-  if (!saved && !step && !configured() && !target) {
+  if (!saved && !step && !website && !configured() && !target) {
     ui("draft", input);
     setup.open("ai");
     return;
@@ -2190,6 +2191,14 @@ async function run(input) {
   busy = true;
   ui("busy", true);
   try {
+    // A typed, exact URL/site command launches Chrome directly. No screen capture,
+    // keyboard focus change, clipboard or model startup is needed.
+    if (website) {
+      status("Opening website in Chrome");
+      await openWindowsApp("chrome", { website });
+      if (token === epoch) finish("Website sent to Chrome", "done");
+      return;
+    }
     // Only grant a release window to Enter already held at submission.
     // A button submit or a later keypress must use the normal input guard.
     const enterHeld = driver.enterHeld?.();

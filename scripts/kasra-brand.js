@@ -1,7 +1,7 @@
 // Apply the Windows distribution identity in the disposable build checkout.
 const fs=require("node:fs"),path=require("node:path");
 const p=require("../package.json");
-p.name="hamyar-kasra";p.productName="Hamyar-kasra";p.version="0.10.0";
+p.name="hamyar-kasra";p.productName="Hamyar-kasra";p.version="0.10.1";
 p.build.appId="app.hamyar.kasra";
 p.build.nsis.artifactName=p.build.nsis.artifactName.replace("HamyarSky",p.productName);
 p.build.artifactName=p.build.artifactName.replace("HamyarSky",p.productName);

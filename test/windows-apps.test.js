@@ -191,3 +191,12 @@ test(
     );
   },
 );
+
+test("explicit web navigation sends one URL to the fixed Chrome executable", async () => {
+  const file = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+  await openWindowsApp("chrome", { env, exists: p => p === file, website: "https://example.com/AbC?q=Hi", run: launch(file, ["https://example.com/AbC?q=Hi"]) });
+  for (const website of ["file:///C:/test", "https://user:pass@example.com", "--disable-web-security", "https://example.com --incognito"]) {
+    await assert.rejects(openWindowsApp("chrome", { env, website, exists: assert.fail, run: assert.fail }), /Invalid website/);
+  }
+  await assert.rejects(openWindowsApp("edge", { env, website: "https://example.com", exists: assert.fail, run: assert.fail }), /Invalid website/);
+});

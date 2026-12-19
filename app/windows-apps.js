@@ -65,6 +65,7 @@ async function openWindowsApp(
     exists = isFile,
     installed = registered,
     run = spawn,
+    website,
   } = {},
 ) {
   if (!windowsApps.includes(name)) throw Error("Unsupported app");
@@ -75,6 +76,15 @@ async function openWindowsApp(
       candidates.push(path.join(root, relative));
   };
   const args = [];
+  if (website !== undefined) {
+    if (name !== "chrome" || typeof website !== "string" || /[\\\s\u0000-\u001f\u007f]/u.test(website))
+      throw Error("Invalid website.");
+    let url;
+    try { url = new URL(website); } catch { throw Error("Invalid website."); }
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || !url.hostname)
+      throw Error("Invalid website.");
+    args.push(url.href);
+  }
   if (app.id) {
     try {
       if (installed(app.id.split("!")[0])) add(env.SystemRoot, "explorer.exe");
