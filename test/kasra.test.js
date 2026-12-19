@@ -18,3 +18,17 @@ test("Github counted links require a unique match",()=>{
  assert.equal(findLabel([a],q),a);
  assert.equal(findLabel([a,{...a,name:"Issues"}],q),null);
 });
+
+test("language links tolerate article counts, never arbitrary suffixes or ambiguous targets",()=>{
+ const {findLabel,cleanName}=require("../app/controls/map");
+ const q={label:"فارسی"};
+ assert.deepEqual(plan("روی فارسی کلیک کن").lines,["click فارسی"]);
+ for(const name of ["فارسی ۱٬۱۲۳٬۰۰۰+ مقاله","فارسي ۱,۱۲۳,۰۰۰+ مقاله","فارسی ۱۲ مقاله"]){
+   const link={role:"link",name:cleanName(name)};
+   assert.equal(findLabel([link],q),link);
+   assert.equal(findLabel([link,{role:"link",name:"فارسی"}],q),null);
+   assert.equal(findLabel([{...link,role:"button"}],q),null);
+ }
+ assert.equal(findLabel([{role:"link",name:"فارسی حذف"}],q),null);
+ assert.equal(findLabel([{role:"link",name:"فارسی ۱۲"}],q),null);
+});

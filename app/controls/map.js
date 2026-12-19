@@ -131,6 +131,10 @@ function pointTarget(text, language = "auto", limit = 96) {
     return;
   return { label: button + match[2], button };
 }
+// A language picker may put the article count in the same accessible name.
+function languageLabel(name) {
+  return name.replace(/\s+[0-9۰-۹٠-٩]{1,3}(?:[,٬. \u00a0][0-9۰-۹٠-٩]{3}){0,3}\+?\s+(?:مقاله|articles?|مقالات)$/iu, "");
+}
 function findLabel(items, { label, button }) {
   const normalize = s => s.normalize("NFC").replace(/ي/g,"ی").replace(/ك/g,"ک").replace(/\s+/gu," ").toLowerCase().trim();
   const query = normalize(label);
@@ -141,7 +145,7 @@ function findLabel(items, { label, button }) {
       return (
         role === "button" && (fullName === shortName || fullName === query)
       );
-    return (role === "link" && fullName.replace(/\s+\([0-9۰-۹]+\)$/u, "") === query) || fullName === query || fullName + " " + role === query;
+    return (role === "link" && languageLabel(fullName).replace(/\s+\([0-9۰-۹]+\)$/u, "") === query) || fullName === query || fullName + " " + role === query;
   });
   return matches.length === 1 ? matches[0] : null;
 }

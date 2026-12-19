@@ -192,14 +192,55 @@ public sealed class ActiveWindow {
     return remaining <= 0 || timer.ElapsedMilliseconds >= 1300 || controls.Count >= 224;
   }
 
-  public void Walk() { Visit(root, 0); }
+  // Start in the visible browser document before spending the budget on
+  // toolbars. Only use a document whose parent chain reaches this window.
+  AutomationElement preferred;
+  bool documentPass;
+  bool PageBudgetUsed() {
+    return documentPass && (timer.ElapsedMilliseconds >= 950 || controls.Count >= 176 || remaining <= 256);
+  }
+  AutomationElement BrowserDocument() {
+    using (var app = Process.GetProcessById(owner)) {
+      string name = app.ProcessName.ToLowerInvariant();
+      if (name != "chrome" && name != "msedge") return null;
+    }
+    var box = root.Current.BoundingRectangle;
+    if (box.IsEmpty) return null;
+    int x = (int)(box.X + box.Width / 2), y = (int)(box.Y + box.Height * 0.6);
+    var hwnd = WindowFromPoint(new Pixel { x = x, y = y });
+    if (hwnd == IntPtr.Zero || GetAncestor(hwnd, 2) != handle) return null;
+    var node = AutomationElement.FromPoint(new Point(x, y));
+    AutomationElement doc = null;
+    for (int i = 0; i < 32 && node != null && !Done(); i++) {
+      if (Automation.Compare(node, root)) return doc;
+      var cached = node.GetUpdatedCache(cache);
+      if (cached.Cached.ControlType == ControlType.Document && Allowed(cached))
+        doc = cached;
+      if (doc != null && !Allowed(cached)) return null;
+      node = walker.GetParent(node);
+    }
+    return null;
+  }
+
+  public void Walk() {
+    try { preferred = BrowserDocument(); }
+    catch (Exception) { preferred = null; }
+    if (preferred != null && Active()) {
+      documentPass = true;
+      try { Visit(preferred, 0); }
+      catch (ElementNotAvailableException) { }
+      finally { documentPass = false; }
+    }
+    if (Active()) Visit(root, 0);
+  }
 
   void Visit(AutomationElement parent, int depth) {
-    if (depth >= 32 || Done()) return;
+    if (depth >= 32 || Done() || PageBudgetUsed()) return;
     var node = walker.GetFirstChild(parent, cache);
     while (node != null && !Done()) {
       remaining--;
-      if (Allowed(node)) {
+      if (PageBudgetUsed()) return;
+      if (Allowed(node) && (documentPass || preferred == null || !Automation.Compare(node, preferred))) {
         var row = Read(node);
         if (row != null) controls.Add(row);
         if (row == null || row.role != "field") Visit(node, depth + 1);
