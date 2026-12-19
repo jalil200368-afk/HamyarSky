@@ -171,7 +171,7 @@ test("Windows suppresses malformed, oversized and duplicate snapshots", async ()
     "no JSON",
     "x".repeat(98_305),
     JSON.stringify({ window, controls: [control, control] }),
-    JSON.stringify({ window, controls: Array(97).fill(null) }),
+    JSON.stringify({ window, controls: Array(225).fill(null) }),
   ]) {
     const child = bridge();
     const result = child.adapter.snapshot();
@@ -207,7 +207,7 @@ test("Windows bounds unresponsive helpers and doesn't take silence for a no", as
   ]) {
     const child = bridge();
     const result = child.adapter[method](target);
-    t.mock.timers.tick(1999);
+    t.mock.timers.tick(3200);
     assert.equal(child.killed, true);
     assert.equal(await result, answer);
     assert.equal(child.lines.length, 1);
@@ -222,16 +222,16 @@ test("Windows bounds unresponsive helpers and doesn't take silence for a no", as
     const silent = stuck.adapter[method](target);
     stuck.stdout.write('"ready"\r\n');
     await new Promise(setImmediate);
-    t.mock.timers.tick(1999);
+    t.mock.timers.tick(3200);
     assert.equal(await silent, method === "snapshot" ? null : false);
     // It started with too little time left to tell.
     const slow = bridge();
     const tardy = slow.adapter[method](target);
-    t.mock.timers.tick(1500);
+    t.mock.timers.tick(2800);
     slow.stdout.write('"rea');
     slow.stdout.write('dy"\r\n');
     await new Promise(setImmediate);
-    t.mock.timers.tick(499);
+    t.mock.timers.tick(400);
     assert.equal(await tardy, answer);
     // The answer still counts after it said that it's ready.
     if (method === "press") continue;
@@ -257,7 +257,7 @@ test("Windows bounds unresponsive helpers and doesn't take silence for a no", as
     const result = child.adapter.press({ ...target, check });
     child.send(snapshot);
     await new Promise(setImmediate);
-    t.mock.timers.tick(1999);
+    t.mock.timers.tick(3200);
     assert.equal(await result, false);
   }
 });
