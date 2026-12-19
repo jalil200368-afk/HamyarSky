@@ -12,3 +12,9 @@ assert.throws(()=>plan("روی حذف نزن"));
 assert.throws(()=>plan("روی Issues بزن بعد یه چیزی"));
 assert.equal(plan("run workflow wiki-test"),null);
 });
+test("Github counted links require a unique match",()=>{
+ const {findLabel}=require("../app/controls/map");
+ const a={role:"link",name:"Issues (106)"},q={label:"Issues"};
+ assert.equal(findLabel([a],q),a);
+ assert.equal(findLabel([a,{...a,name:"Issues"}],q),null);
+});
